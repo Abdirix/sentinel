@@ -1,5 +1,5 @@
 {
-  description = "Sentinel C++, HLS, and Verilator development environment";
+  description = "Sentinel FPGA Ethernet packet processor";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
 
@@ -7,8 +7,57 @@
     let
       system = "x86_64-linux";
       pkgs = import nixpkgs { inherit system; };
+      sentinel = pkgs.stdenv.mkDerivation {
+        pname = "sentinel";
+        version = "0.1.0";
+        src = pkgs.lib.fileset.toSource {
+          root = ./.;
+          fileset = pkgs.lib.fileset.unions [
+            ./CMakeLists.txt
+            ./LICENSE
+            ./README.md
+            ./hardware
+            ./include
+            ./simulation
+            ./software
+            ./tests
+          ];
+        };
+
+        nativeBuildInputs = with pkgs; [
+          cmake
+          ninja
+          verilator
+        ];
+
+        cmakeFlags = [ "-DCMAKE_BUILD_TYPE=Release" ];
+        doCheck = true;
+        checkPhase = ''
+          ctest --output-on-failure
+        '';
+
+        meta = with pkgs.lib; {
+          description = "Simulation host for the Sentinel FPGA Ethernet packet processor";
+          homepage = "https://github.com/Abdirix/sentinel";
+          license = licenses.mit;
+          platforms = [ "x86_64-linux" ];
+        };
+      };
     in
     {
+      packages.${system} = {
+        default = sentinel;
+        inherit sentinel;
+      };
+
+      apps.${system}.host = {
+        type = "app";
+        program = "${sentinel}/bin/sentinel-host";
+        meta.description = "Run the Sentinel Ethernet host tool";
+      };
+
+      checks.${system}.default = sentinel;
+
       devShells.${system}.default = pkgs.mkShell {
         packages = with pkgs; [
           cmake

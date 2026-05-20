@@ -11,6 +11,8 @@ find_program(VERILATOR_EXECUTABLE verilator REQUIRED)
 add_executable(sentinel-host software/main.cpp)
 target_include_directories(sentinel-host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_options(sentinel-host PRIVATE -Wall -Wextra -Wpedantic -Werror)
+install(TARGETS sentinel-host RUNTIME DESTINATION bin)
+install(FILES README.md LICENSE DESTINATION share/doc/sentinel)
 
 set(SENTINEL_RTL ${CMAKE_CURRENT_SOURCE_DIR}/hardware/ethernet_echo.sv)
 set(VERILATOR_COMMON_ARGS

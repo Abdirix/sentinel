@@ -30,6 +30,13 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
+The V0 host tool can also be built as a Nix package:
+
+```bash
+nix build path:.
+./result/bin/sentinel-host --interface sentinel0
+```
+
 The tests cover valid minimum/maximum frames, malformed frames, MAC swapping,
 payload preservation, `TLAST`, recovery after drops, and backpressure.
 
