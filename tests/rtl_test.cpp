@@ -217,6 +217,23 @@ void expect_runtime_parser_configuration() {
             "disabled parser still accepted a frame");
 }
 
+void expect_frame_counters() {
+    Simulation simulation;
+    simulation.send(sentinel::make_test_frame(128));
+    simulation.drain(512, true);
+    require(simulation.read_register(0x0c) == 1,
+            "accepted counter did not increment once");
+    require(simulation.read_register(0x10) == 0,
+            "dropped counter changed for a valid frame");
+
+    simulation.send(sentinel::make_test_frame(60, 0x0800));
+    simulation.drain(128, true);
+    require(simulation.read_register(0x0c) == 1,
+            "accepted counter changed for an invalid frame");
+    require(simulation.read_register(0x10) == 1,
+            "dropped counter did not increment once");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -234,6 +251,7 @@ int main(int argc, char** argv) {
         expect_recovery_after_drop();
         expect_vlan_echo();
         expect_runtime_parser_configuration();
+        expect_frame_counters();
         std::cout << "[PASS] Sentinel RTL Ethernet echo tests\n";
         return 0;
     } catch (const std::exception& error) {

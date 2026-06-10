@@ -46,6 +46,8 @@ module ethernet_echo #(
     logic control_enable;
     logic [15:0] allowed_ethertype;
     logic [15:0] vlan_ethertype;
+    logic [31:0] accepted_count;
+    logic [31:0] dropped_count;
     integer byte_index;
 
     always_comb begin
@@ -78,6 +80,8 @@ module ethernet_echo #(
             control_enable <= 1'b1;
             allowed_ethertype <= ALLOWED_ETHERTYPE;
             vlan_ethertype <= VLAN_ETHERTYPE;
+            accepted_count <= 32'b0;
+            dropped_count <= 32'b0;
             cfg_rvalid <= 1'b0;
             cfg_rdata <= 32'b0;
         end else begin
@@ -97,6 +101,8 @@ module ethernet_echo #(
                         5'h00: cfg_rdata <= {31'b0, control_enable};
                         5'h04: cfg_rdata <= {16'b0, allowed_ethertype};
                         5'h08: cfg_rdata <= {16'b0, vlan_ethertype};
+                        5'h0c: cfg_rdata <= accepted_count;
+                        5'h10: cfg_rdata <= dropped_count;
                         default: cfg_rdata <= 32'b0;
                     endcase
                 end
@@ -121,10 +127,12 @@ module ethernet_echo #(
                                 && frame_memory[ether_type_offset + 1'b1]
                                    == allowed_ethertype[7:0]) begin
                                 frame_length <= frame_length + LENGTH_WIDTH'(1);
+                                accepted_count <= accepted_count + 32'd1;
                                 state <= SWAP_MACS;
                             end else begin
                                 frame_length <= '0;
                                 overflow <= 1'b0;
+                                dropped_count <= dropped_count + 32'd1;
                             end
                         end else if (frame_length < MAX_FRAME_LENGTH) begin
                             frame_length <= frame_length + LENGTH_WIDTH'(1);
