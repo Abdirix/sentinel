@@ -12,7 +12,8 @@ C++ host <-> Linux TAP <-> Verilator <-> 8-bit AXI4-Stream RTL
 
 ## What the MVP does
 
-- Accepts 60-1514 byte Ethernet frames with EtherType `0x88B5`
+- Accepts 60-1514 byte Ethernet frames with EtherType `0x88B5`, including
+  single 802.1Q VLAN tags
 - Swaps source and destination MAC addresses
 - Preserves the payload and padding
 - Drops runt, oversized, and unsupported frames
@@ -54,5 +55,6 @@ create a persistent interface or change the host firewall.
 
 ## Project status
 
-The simulation MVP is complete. Next steps are protocol parsing, a programmable
-match-action stage, a software control plane, and finally FPGA synthesis.
+V0 is complete. V1 begins with VLAN-aware protocol parsing; next steps are a
+programmable match-action stage, a software control plane, and finally FPGA
+synthesis.

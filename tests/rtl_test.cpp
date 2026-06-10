@@ -159,6 +159,17 @@ void expect_recovery_after_drop() {
             "datapath did not recover after dropping an invalid frame");
 }
 
+void expect_vlan_echo() {
+    Simulation simulation;
+    const auto request = sentinel::make_vlan_test_frame();
+    simulation.send(request);
+    const auto response = simulation.drain(request.size() * 3 + 32, true);
+    require(simulation.output_complete(),
+            "802.1Q frame did not assert TLAST");
+    require(response == sentinel::expected_reply(request),
+            "802.1Q frame was not echoed with swapped MACs");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -174,6 +185,7 @@ int main(int argc, char** argv) {
         expect_drop(sentinel::make_test_frame(1515));
         expect_drop(sentinel::make_test_frame(1600));
         expect_recovery_after_drop();
+        expect_vlan_echo();
         std::cout << "[PASS] Sentinel RTL Ethernet echo tests\n";
         return 0;
     } catch (const std::exception& error) {

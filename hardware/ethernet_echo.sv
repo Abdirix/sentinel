@@ -1,7 +1,8 @@
 module ethernet_echo #(
     parameter int unsigned MIN_FRAME_SIZE = 60,
     parameter int unsigned MAX_FRAME_SIZE = 1514,
-    parameter logic [15:0] ALLOWED_ETHERTYPE = 16'h88B5
+    parameter logic [15:0] ALLOWED_ETHERTYPE = 16'h88B5,
+    parameter logic [15:0] VLAN_ETHERTYPE = 16'h8100
 ) (
     input  logic       clk,
     input  logic       rst_n,
@@ -33,7 +34,16 @@ module ethernet_echo #(
     logic [LENGTH_WIDTH-1:0] frame_length;
     logic [LENGTH_WIDTH-1:0] transmit_index;
     logic overflow;
+    logic [LENGTH_WIDTH-1:0] ether_type_offset;
     integer byte_index;
+
+    always_comb begin
+        ether_type_offset = LENGTH_WIDTH'(12);
+        if (frame_memory[12] == VLAN_ETHERTYPE[15:8]
+            && frame_memory[13] == VLAN_ETHERTYPE[7:0]) begin
+            ether_type_offset = LENGTH_WIDTH'(16);
+        end
+    end
 
     always_comb begin
         s_axis_tready = (state == RECEIVE);
@@ -68,8 +78,10 @@ module ethernet_echo #(
                                 && frame_length < MAX_FRAME_LENGTH
                                 && (frame_length + LENGTH_WIDTH'(1))
                                    >= MIN_FRAME_LENGTH
-                                && frame_memory[12] == ALLOWED_ETHERTYPE[15:8]
-                                && frame_memory[13] == ALLOWED_ETHERTYPE[7:0]) begin
+                                && frame_memory[ether_type_offset]
+                                   == ALLOWED_ETHERTYPE[15:8]
+                                && frame_memory[ether_type_offset + 1'b1]
+                                   == ALLOWED_ETHERTYPE[7:0]) begin
                                 frame_length <= frame_length + LENGTH_WIDTH'(1);
                                 state <= SWAP_MACS;
                             end else begin
