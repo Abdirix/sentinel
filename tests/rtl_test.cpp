@@ -70,6 +70,28 @@ public:
 
     [[nodiscard]] bool output_complete() const { return saw_last_; }
 
+    void write_register(std::uint8_t address, std::uint32_t value) {
+        dut_.cfg_valid = 1;
+        dut_.cfg_write = 1;
+        dut_.cfg_addr = address;
+        dut_.cfg_wdata = value;
+        tick(false);
+        dut_.cfg_valid = 0;
+        dut_.cfg_write = 0;
+    }
+
+    std::uint32_t read_register(std::uint8_t address) {
+        dut_.cfg_valid = 1;
+        dut_.cfg_write = 0;
+        dut_.cfg_addr = address;
+        dut_.cfg_wdata = 0;
+        tick(false);
+        require(dut_.cfg_rvalid, "control read did not return a response");
+        const auto value = static_cast<std::uint32_t>(dut_.cfg_rdata);
+        dut_.cfg_valid = 0;
+        return value;
+    }
+
 private:
     void tick(bool output_ready) {
         dut_.m_axis_tready = output_ready;
@@ -174,6 +196,27 @@ void expect_vlan_echo() {
             "802.1Q frame was not echoed with swapped MACs");
 }
 
+void expect_runtime_parser_configuration() {
+    Simulation simulation;
+    require(simulation.read_register(0x00) == 1,
+            "control register did not reset enabled");
+    require(simulation.read_register(0x04) == sentinel::kEtherType,
+            "allowed EtherType did not reset to the V0 default");
+    require(simulation.read_register(0x08) == 0x8100,
+            "VLAN EtherType did not reset to 802.1Q");
+
+    simulation.write_register(0x04, 0x0800);
+    simulation.send(sentinel::make_test_frame(60, 0x0800));
+    require(!simulation.drain(256).empty(),
+            "runtime EtherType configuration was not applied");
+
+    Simulation disabled_simulation;
+    disabled_simulation.write_register(0x00, 0);
+    disabled_simulation.send(sentinel::make_test_frame());
+    require(disabled_simulation.drain(256).empty(),
+            "disabled parser still accepted a frame");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -190,6 +233,7 @@ int main(int argc, char** argv) {
         expect_drop(sentinel::make_test_frame(1600));
         expect_recovery_after_drop();
         expect_vlan_echo();
+        expect_runtime_parser_configuration();
         std::cout << "[PASS] Sentinel RTL Ethernet echo tests\n";
         return 0;
     } catch (const std::exception& error) {

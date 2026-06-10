@@ -43,12 +43,15 @@ module ethernet_echo #(
     logic [LENGTH_WIDTH-1:0] transmit_index;
     logic overflow;
     logic [LENGTH_WIDTH-1:0] ether_type_offset;
+    logic control_enable;
+    logic [15:0] allowed_ethertype;
+    logic [15:0] vlan_ethertype;
     integer byte_index;
 
     always_comb begin
         ether_type_offset = LENGTH_WIDTH'(12);
-        if (frame_memory[12] == VLAN_ETHERTYPE[15:8]
-            && frame_memory[13] == VLAN_ETHERTYPE[7:0]) begin
+        if (frame_memory[12] == vlan_ethertype[15:8]
+            && frame_memory[13] == vlan_ethertype[7:0]) begin
             ether_type_offset = LENGTH_WIDTH'(16);
         end
     end
@@ -72,13 +75,31 @@ module ethernet_echo #(
             frame_length <= '0;
             transmit_index <= '0;
             overflow <= 1'b0;
+            control_enable <= 1'b1;
+            allowed_ethertype <= ALLOWED_ETHERTYPE;
+            vlan_ethertype <= VLAN_ETHERTYPE;
             cfg_rvalid <= 1'b0;
             cfg_rdata <= 32'b0;
         end else begin
             cfg_rvalid <= 1'b0;
             if (cfg_valid && cfg_ready) begin
                 cfg_rvalid <= !cfg_write;
-                cfg_rdata <= cfg_write ? cfg_wdata : {27'b0, cfg_addr};
+                if (cfg_write) begin
+                    cfg_rdata <= cfg_wdata;
+                    case (cfg_addr)
+                        5'h00: control_enable <= cfg_wdata[0];
+                        5'h04: allowed_ethertype <= cfg_wdata[15:0];
+                        5'h08: vlan_ethertype <= cfg_wdata[15:0];
+                        default: begin end
+                    endcase
+                end else begin
+                    case (cfg_addr)
+                        5'h00: cfg_rdata <= {31'b0, control_enable};
+                        5'h04: cfg_rdata <= {16'b0, allowed_ethertype};
+                        5'h08: cfg_rdata <= {16'b0, vlan_ethertype};
+                        default: cfg_rdata <= 32'b0;
+                    endcase
+                end
             end
             case (state)
                 RECEIVE: begin
@@ -94,10 +115,11 @@ module ethernet_echo #(
                                 && frame_length < MAX_FRAME_LENGTH
                                 && (frame_length + LENGTH_WIDTH'(1))
                                    >= MIN_FRAME_LENGTH
+                                && control_enable
                                 && frame_memory[ether_type_offset]
-                                   == ALLOWED_ETHERTYPE[15:8]
+                                   == allowed_ethertype[15:8]
                                 && frame_memory[ether_type_offset + 1'b1]
-                                   == ALLOWED_ETHERTYPE[7:0]) begin
+                                   == allowed_ethertype[7:0]) begin
                                 frame_length <= frame_length + LENGTH_WIDTH'(1);
                                 state <= SWAP_MACS;
                             end else begin
