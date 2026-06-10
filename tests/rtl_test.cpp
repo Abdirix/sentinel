@@ -22,6 +22,10 @@ public:
         dut_.s_axis_tvalid = 0;
         dut_.s_axis_tdata = 0;
         dut_.s_axis_tlast = 0;
+        dut_.cfg_valid = 0;
+        dut_.cfg_write = 0;
+        dut_.cfg_addr = 0;
+        dut_.cfg_wdata = 0;
         dut_.m_axis_tready = 0;
         dut_.rst_n = 0;
         tick(false);

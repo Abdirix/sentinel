@@ -12,6 +12,14 @@ module ethernet_echo #(
     output logic       s_axis_tready,
     input  logic       s_axis_tlast,
 
+    input  logic       cfg_valid,
+    input  logic       cfg_write,
+    input  logic [4:0] cfg_addr,
+    input  logic [31:0] cfg_wdata,
+    output logic       cfg_ready,
+    output logic       cfg_rvalid,
+    output logic [31:0] cfg_rdata,
+
     output logic [7:0] m_axis_tdata,
     output logic       m_axis_tvalid,
     input  logic       m_axis_tready,
@@ -47,6 +55,7 @@ module ethernet_echo #(
 
     always_comb begin
         s_axis_tready = (state == RECEIVE);
+        cfg_ready = 1'b1;
         m_axis_tvalid = (state == TRANSMIT);
         m_axis_tdata = 8'h00;
         m_axis_tlast = 1'b0;
@@ -63,7 +72,14 @@ module ethernet_echo #(
             frame_length <= '0;
             transmit_index <= '0;
             overflow <= 1'b0;
+            cfg_rvalid <= 1'b0;
+            cfg_rdata <= 32'b0;
         end else begin
+            cfg_rvalid <= 1'b0;
+            if (cfg_valid && cfg_ready) begin
+                cfg_rvalid <= !cfg_write;
+                cfg_rdata <= cfg_write ? cfg_wdata : {27'b0, cfg_addr};
+            end
             case (state)
                 RECEIVE: begin
                     if (s_axis_tvalid && s_axis_tready) begin
