@@ -41,6 +41,23 @@ nix build path:.
 The tests cover valid minimum/maximum frames, malformed frames, MAC swapping,
 payload preservation, `TLAST`, recovery after drops, and backpressure.
 
+### Simulated control plane
+
+The Verilator datapath exposes a synchronous control bus for V1 development.
+The bus is exercised by the RTL test harness; all registers reset to the values
+shown below.
+
+| Address | Register | Access | Reset value |
+| --- | --- | --- | --- |
+| `0x00` | `CONTROL` (bit 0: enable) | read/write | `1` |
+| `0x04` | `ALLOWED_ETHERTYPE` | read/write | `0x88B5` |
+| `0x08` | `VLAN_ETHERTYPE` | read/write | `0x8100` |
+| `0x0C` | `ACCEPTED_COUNT` | read-only | `0` |
+| `0x10` | `DROPPED_COUNT` | read-only | `0` |
+
+Configuration writes are applied on the following clock edge. Counters count
+completed frames, not individual stream beats.
+
 ## End-to-end demo
 
 On Linux with `/dev/net/tun` and unprivileged user/network namespaces enabled:
@@ -55,6 +72,5 @@ create a persistent interface or change the host firewall.
 
 ## Project status
 
-V0 is complete. V1 begins with VLAN-aware protocol parsing; next steps are a
-programmable match-action stage, a software control plane, and finally FPGA
-synthesis.
+V0 is complete. V1 now includes VLAN-aware parsing and a simulated control
+plane; next steps are programmable match-action rules and FPGA synthesis.
