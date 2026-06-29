@@ -2,6 +2,7 @@
 #include "sentinel/frame.hpp"
 #include "verilated.h"
 
+#include <array>
 #include <cstdint>
 #include <exception>
 #include <iostream>
@@ -35,6 +36,8 @@ public:
     }
 
     void send(const std::vector<std::uint8_t>& frame) {
+        received_.clear();
+        saw_last_ = false;
         for (std::size_t index = 0; index < frame.size(); ++index) {
             dut_.s_axis_tvalid = 1;
             dut_.s_axis_tdata = frame[index];
@@ -234,6 +237,182 @@ void expect_frame_counters() {
             "dropped counter did not increment once");
 }
 
+void program_rule(Simulation& simulation, std::uint32_t index,
+                  const std::array<std::uint8_t, 6>& destination_mac,
+                  bool valid, bool permit) {
+    require(index < sentinel::kRuleCount, "rule index out of range");
+    simulation.write_register(sentinel::kRuleSelectRegister,
+                              static_cast<std::uint8_t>(index));
+    simulation.write_register(sentinel::kRuleMacHiRegister,
+                              sentinel::mac_high_word(destination_mac));
+    simulation.write_register(sentinel::kRuleMacLoRegister,
+                              sentinel::mac_low_word(destination_mac));
+    simulation.write_register(sentinel::kRuleConfigRegister,
+                              (valid ? sentinel::kRuleValid : 0U)
+                                  | (permit ? sentinel::kRulePermit : 0U));
+}
+
+void expect_rule_readback(Simulation& simulation, std::uint32_t index,
+                          const std::array<std::uint8_t, 6>& destination_mac,
+                          bool valid, bool permit) {
+    simulation.write_register(sentinel::kRuleSelectRegister,
+                              static_cast<std::uint8_t>(index));
+    require(simulation.read_register(sentinel::kRuleSelectRegister) == index,
+            "RULE_SEL did not return the selected entry");
+    require(simulation.read_register(sentinel::kRuleMacHiRegister)
+                == sentinel::mac_high_word(destination_mac),
+            "RULE_MAC_HI did not return the programmed value");
+    require(simulation.read_register(sentinel::kRuleMacLoRegister)
+                == sentinel::mac_low_word(destination_mac),
+            "RULE_MAC_LO did not return the programmed value");
+    const auto expected_config = (valid ? sentinel::kRuleValid : 0U)
+                               | (permit ? sentinel::kRulePermit : 0U);
+    require(simulation.read_register(sentinel::kRuleConfigRegister)
+                == expected_config,
+            "RULE_CFG did not return the programmed value");
+}
+
+void expect_filtered_frame(Simulation& simulation,
+                           const std::vector<std::uint8_t>& frame,
+                           bool permitted) {
+    simulation.send(frame);
+    const auto response = simulation.drain(frame.size() * 3 + 32, true);
+    require(simulation.output_complete() == permitted,
+            "filter decision did not match TLAST behavior");
+    const auto expected = permitted ? sentinel::expected_reply(frame)
+                                    : std::vector<std::uint8_t>{};
+    require(response == expected, "filter decision did not match output");
+    require(simulation.input_ready(),
+            "input did not recover after a filtered frame");
+}
+
+void expect_filter_reset_defaults() {
+    Simulation simulation;
+    require(simulation.read_register(sentinel::kRuleSelectRegister) == 0,
+            "RULE_SEL did not reset to the first entry");
+    require(simulation.read_register(sentinel::kFilterControlRegister)
+                == (sentinel::kFilterEnable | sentinel::kDefaultPermit),
+            "FILTER_CTRL did not reset to enabled with default permit");
+
+    const std::array<std::uint8_t, 6> empty_mac{};
+    for (std::uint32_t index = 0; index < sentinel::kRuleCount; ++index) {
+        expect_rule_readback(simulation, index, empty_mac, false, false);
+    }
+}
+
+void expect_permit_rule() {
+    Simulation simulation;
+    simulation.write_register(sentinel::kFilterControlRegister,
+                              sentinel::kFilterEnable);
+    const std::array<std::uint8_t, 6> permitted_mac{
+        0x02, 0x11, 0x22, 0x33, 0x44, 0x55};
+    program_rule(simulation, 0, permitted_mac, true, true);
+    expect_rule_readback(simulation, 0, permitted_mac, true, true);
+
+    expect_filtered_frame(simulation,
+                          sentinel::make_test_frame(64, sentinel::kEtherType,
+                                                    "Hello", permitted_mac),
+                          true);
+    require(simulation.read_register(0x0c) == 1,
+            "permitted rule did not increment the accepted counter");
+    require(simulation.read_register(0x10) == 0,
+            "permitted rule incremented the dropped counter");
+}
+
+void expect_deny_rule() {
+    Simulation simulation;
+    simulation.write_register(sentinel::kFilterControlRegister,
+                              sentinel::kFilterEnable
+                                  | sentinel::kDefaultPermit);
+    const std::array<std::uint8_t, 6> denied_mac{
+        0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0xee};
+    program_rule(simulation, 1, denied_mac, true, false);
+    expect_rule_readback(simulation, 1, denied_mac, true, false);
+
+    expect_filtered_frame(simulation,
+                          sentinel::make_test_frame(64, sentinel::kEtherType,
+                                                    "Hello", denied_mac),
+                          false);
+    expect_filtered_frame(simulation, sentinel::make_test_frame(),
+                          true);
+    require(simulation.read_register(0x0c) == 1,
+            "default-permit path did not increment the accepted counter");
+    require(simulation.read_register(0x10) == 1,
+            "denied rule did not increment the dropped counter");
+}
+
+void expect_default_deny() {
+    Simulation simulation;
+    simulation.write_register(sentinel::kFilterControlRegister,
+                              sentinel::kFilterEnable);
+    program_rule(simulation, 2, sentinel::kFpgaMac, false, true);
+
+    expect_filtered_frame(simulation, sentinel::make_test_frame(), false);
+    require(simulation.read_register(0x0c) == 0,
+            "invalid rule permitted a frame under default deny");
+    require(simulation.read_register(0x10) == 1,
+            "default deny did not increment the dropped counter");
+}
+
+void expect_disabled_filter() {
+    Simulation simulation;
+    simulation.write_register(sentinel::kFilterControlRegister,
+                              sentinel::kFilterEnable
+                                  | sentinel::kDefaultPermit);
+    program_rule(simulation, 0, sentinel::kFpgaMac, true, false);
+    simulation.write_register(sentinel::kFilterControlRegister, 0);
+
+    expect_filtered_frame(simulation, sentinel::make_test_frame(), true);
+    require(simulation.read_register(sentinel::kFilterControlRegister) == 0,
+            "disabled filter state was not retained");
+    require(simulation.read_register(0x0c) == 1,
+            "disabled filter did not increment the accepted counter");
+    require(simulation.read_register(0x10) == 0,
+            "disabled filter incremented the dropped counter");
+}
+
+void expect_multiple_entries() {
+    Simulation simulation;
+    simulation.write_register(sentinel::kFilterControlRegister,
+                              sentinel::kFilterEnable);
+    const std::array<std::uint8_t, 6> first{0x02, 0x01, 0x02, 0x03, 0x04, 0x05};
+    const std::array<std::uint8_t, 6> second{0x02, 0x10, 0x11, 0x12, 0x13, 0x14};
+    const std::array<std::uint8_t, 6> third{0x02, 0x20, 0x21, 0x22, 0x23, 0x24};
+    const std::array<std::uint8_t, 6> unused{0x02, 0x30, 0x31, 0x32, 0x33, 0x34};
+    const std::array<std::uint8_t, 6> unknown{0x02, 0x40, 0x41, 0x42, 0x43, 0x44};
+
+    program_rule(simulation, 0, first, true, true);
+    program_rule(simulation, 1, second, true, true);
+    program_rule(simulation, 2, third, true, false);
+    program_rule(simulation, 3, unused, false, true);
+    expect_rule_readback(simulation, 0, first, true, true);
+    expect_rule_readback(simulation, 1, second, true, true);
+    expect_rule_readback(simulation, 2, third, true, false);
+    expect_rule_readback(simulation, 3, unused, false, true);
+
+    expect_filtered_frame(simulation,
+                          sentinel::make_test_frame(60, sentinel::kEtherType,
+                                                    "Hello", first),
+                          true);
+    expect_filtered_frame(simulation,
+                          sentinel::make_vlan_test_frame(64,
+                                                         sentinel::kEtherType,
+                                                         7, "Hello", second),
+                          true);
+    expect_filtered_frame(simulation,
+                          sentinel::make_test_frame(96, sentinel::kEtherType,
+                                                    "Hello", third),
+                          false);
+    expect_filtered_frame(simulation,
+                          sentinel::make_test_frame(60, sentinel::kEtherType,
+                                                    "Hello", unknown),
+                          false);
+    require(simulation.read_register(0x0c) == 2,
+            "accepted counter did not count both permitted entries");
+    require(simulation.read_register(0x10) == 2,
+            "dropped counter did not count the denied and unmatched entries");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -252,6 +431,12 @@ int main(int argc, char** argv) {
         expect_vlan_echo();
         expect_runtime_parser_configuration();
         expect_frame_counters();
+        expect_filter_reset_defaults();
+        expect_permit_rule();
+        expect_deny_rule();
+        expect_default_deny();
+        expect_disabled_filter();
+        expect_multiple_entries();
         std::cout << "[PASS] Sentinel RTL Ethernet echo tests\n";
         return 0;
     } catch (const std::exception& error) {
