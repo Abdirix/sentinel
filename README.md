@@ -43,9 +43,9 @@ payload preservation, `TLAST`, recovery after drops, and backpressure.
 
 ### Simulated control plane
 
-The Verilator datapath exposes a synchronous control bus for V1 development.
+The Verilator datapath exposes a synchronous control bus for V2 development.
 The bus is exercised by the RTL test harness; all registers reset to the values
-shown below.
+shown below. The address bus is 6 bits wide to reach the V2 registers.
 
 | Address | Register | Access | Reset value |
 | --- | --- | --- | --- |
@@ -54,6 +54,19 @@ shown below.
 | `0x08` | `VLAN_ETHERTYPE` | read/write | `0x8100` |
 | `0x0C` | `ACCEPTED_COUNT` | read-only | `0` |
 | `0x10` | `DROPPED_COUNT` | read-only | `0` |
+| `0x14` | `RULE_SEL` (entry 0-3) | read/write | `0` |
+| `0x18` | `RULE_MAC_HI` (destination MAC bits 47:16) | read/write | `0` |
+| `0x1C` | `RULE_MAC_LO` (destination MAC bits 15:0) | read/write | `0` |
+| `0x20` | `RULE_CFG` (bit 0: valid, bit 1: permit) | read/write | `0` |
+| `0x24` | `FILTER_CTRL` (bit 0: filter_enable, bit 1: default_permit) | read/write | `3` |
+
+`RULE_SEL` selects which of the four exact-match entries is accessed by
+`RULE_MAC_HI`, `RULE_MAC_LO`, and `RULE_CFG`; reads return the programmed values
+for the selected entry. All entries reset invalid. When `filter_enable` is
+clear, filtering is bypassed and frames are accepted as before. Otherwise, a
+frame whose destination MAC matches a valid entry is echoed when that entry's
+permit bit is set, and dropped (counted in `DROPPED_COUNT`) when it is clear.
+Frames with no valid match follow `default_permit`.
 
 Configuration writes are applied on the following clock edge. Counters count
 completed frames, not individual stream beats.
@@ -72,5 +85,7 @@ create a persistent interface or change the host firewall.
 
 ## Project status
 
-V0 is complete. V1 now includes VLAN-aware parsing and a simulated control
-plane; next steps are programmable match-action rules and FPGA synthesis.
+V0 is complete. V1 added VLAN-aware parsing and a simulated control plane. V2
+adds a four-entry programmable exact-match filter on destination MAC addresses
+with per-entry permit/deny actions and a configurable default action. Next steps
+are additional match fields, rate limiting, and FPGA synthesis.
