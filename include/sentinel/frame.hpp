@@ -18,16 +18,43 @@ inline constexpr std::array<std::uint8_t, 6> kHostMac{
 inline constexpr std::array<std::uint8_t, 6> kFpgaMac{
     0x02, 0x00, 0x00, 0x00, 0x00, 0x02};
 
+// V2 control-plane registers.
+inline constexpr std::uint8_t kRuleSelectRegister = 0x14;
+inline constexpr std::uint8_t kRuleMacHiRegister = 0x18;
+inline constexpr std::uint8_t kRuleMacLoRegister = 0x1C;
+inline constexpr std::uint8_t kRuleConfigRegister = 0x20;
+inline constexpr std::uint8_t kFilterControlRegister = 0x24;
+inline constexpr std::uint32_t kRuleCount = 4;
+inline constexpr std::uint32_t kRuleValid = 1U << 0U;
+inline constexpr std::uint32_t kRulePermit = 1U << 1U;
+inline constexpr std::uint32_t kFilterEnable = 1U << 0U;
+inline constexpr std::uint32_t kDefaultPermit = 1U << 1U;
+
+constexpr std::uint32_t mac_high_word(
+    const std::array<std::uint8_t, 6>& mac) {
+    return (static_cast<std::uint32_t>(mac[0]) << 24U)
+         | (static_cast<std::uint32_t>(mac[1]) << 16U)
+         | (static_cast<std::uint32_t>(mac[2]) << 8U)
+         | static_cast<std::uint32_t>(mac[3]);
+}
+
+constexpr std::uint32_t mac_low_word(
+    const std::array<std::uint8_t, 6>& mac) {
+    return (static_cast<std::uint32_t>(mac[4]) << 8U)
+         | static_cast<std::uint32_t>(mac[5]);
+}
+
 inline std::vector<std::uint8_t> make_test_frame(
     std::size_t length = kMinimumFrameSize,
     std::uint16_t ether_type = kEtherType,
-    std::string_view payload = "Hello") {
+    std::string_view payload = "Hello",
+    const std::array<std::uint8_t, 6>& destination_mac = kFpgaMac) {
     std::vector<std::uint8_t> frame(length, 0);
     if (length < 14) {
         return frame;
     }
 
-    std::copy(kFpgaMac.begin(), kFpgaMac.end(), frame.begin());
+    std::copy(destination_mac.begin(), destination_mac.end(), frame.begin());
     std::copy(kHostMac.begin(), kHostMac.end(), frame.begin() + 6);
     frame[12] = static_cast<std::uint8_t>(ether_type >> 8U);
     frame[13] = static_cast<std::uint8_t>(ether_type & 0xFFU);
@@ -53,13 +80,14 @@ inline std::vector<std::uint8_t> make_vlan_test_frame(
     std::size_t length = 64,
     std::uint16_t ether_type = kEtherType,
     std::uint16_t vlan_id = 7,
-    std::string_view payload = "Hello") {
+    std::string_view payload = "Hello",
+    const std::array<std::uint8_t, 6>& destination_mac = kFpgaMac) {
     std::vector<std::uint8_t> frame(length, 0);
     if (length < 18) {
         return frame;
     }
 
-    std::copy(kFpgaMac.begin(), kFpgaMac.end(), frame.begin());
+    std::copy(destination_mac.begin(), destination_mac.end(), frame.begin());
     std::copy(kHostMac.begin(), kHostMac.end(), frame.begin() + 6);
     frame[12] = 0x81;
     frame[13] = 0x00;
