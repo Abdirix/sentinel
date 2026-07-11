@@ -413,6 +413,50 @@ void expect_multiple_entries() {
             "dropped counter did not count the denied and unmatched entries");
 }
 
+void expect_rule_reprogramming() {
+    Simulation simulation;
+    simulation.write_register(sentinel::kFilterControlRegister,
+                              sentinel::kFilterEnable);
+    const std::array<std::uint8_t, 6> initial_mac{0x02, 0x50, 0x51, 0x52, 0x53, 0x54};
+    const std::array<std::uint8_t, 6> updated_mac{0x02, 0x60, 0x61, 0x62, 0x63, 0x64};
+
+    program_rule(simulation, 0, initial_mac, true, true);
+    expect_filtered_frame(simulation,
+                          sentinel::make_test_frame(60, sentinel::kEtherType,
+                                                    "Hello", initial_mac),
+                          true);
+    expect_filtered_frame(simulation,
+                          sentinel::make_test_frame(60, sentinel::kEtherType,
+                                                    "Hello", updated_mac),
+                          false);
+
+    program_rule(simulation, 0, updated_mac, true, true);
+    expect_rule_readback(simulation, 0, updated_mac, true, true);
+    expect_filtered_frame(simulation,
+                          sentinel::make_test_frame(60, sentinel::kEtherType,
+                                                    "Hello", initial_mac),
+                          false);
+    expect_filtered_frame(simulation,
+                          sentinel::make_test_frame(60, sentinel::kEtherType,
+                                                    "Hello", updated_mac),
+                          true);
+
+    simulation.write_register(sentinel::kRuleConfigRegister,
+                              sentinel::kRulePermit);
+    expect_filtered_frame(simulation,
+                          sentinel::make_test_frame(60, sentinel::kEtherType,
+                                                    "Hello", updated_mac),
+                          false);
+
+    simulation.write_register(sentinel::kRuleSelectRegister, 0xff);
+    require(simulation.read_register(sentinel::kRuleSelectRegister) == 3,
+            "RULE_SEL did not mask to the two entry-select bits");
+    require(simulation.read_register(0x0c) == 2,
+            "accepted counter did not track reprogrammed entries");
+    require(simulation.read_register(0x10) == 3,
+            "dropped counter did not track reprogrammed entries");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -437,6 +481,7 @@ int main(int argc, char** argv) {
         expect_default_deny();
         expect_disabled_filter();
         expect_multiple_entries();
+        expect_rule_reprogramming();
         std::cout << "[PASS] Sentinel RTL Ethernet echo tests\n";
         return 0;
     } catch (const std::exception& error) {
