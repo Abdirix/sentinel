@@ -70,6 +70,44 @@ The demo sends `Hello` through AF_PACKET, the TAP bridge, and the Verilated RTL,
 then verifies the returned frame. It runs in an isolated namespace and does not
 create a persistent interface or change the host firewall.
 
+## FPGA synthesis (V3)
+
+The V3 packaging adds an FPGA-facing wrapper around the verified datapath:
+
+- `hardware/fpga/sentinel_top.sv` — `clk`, active-high `rst`, AXI4-Stream
+  slave/master ports, and the control-register bus forwarded to `ethernet_echo`
+- `hardware/fpga/constraints.xdc` — 100 MHz clock (10 ns period), synchronous
+  reset, and input/output delays
+- `scripts/synth.tcl` — Vivado non-project batch flow (`read_verilog`,
+  `synth_design`, `write_checkpoint`) with timing and utilization reports
+- `scripts/build_fpga.sh` — shell entry point for the same flow
+
+From the Nix dev shell:
+
+```bash
+nix develop
+cmake -S . -B build -G Ninja
+cmake --build build --target fpga-synth
+```
+
+`fpga-synth` is an explicit target and is not part of the default build. It
+requires Vivado, which is provided by the host's `xilinx-fhs` command rather
+than by the Nix shell. Set `FPGA_PART` (default `xc7a100tcsg324-1`) at CMake
+configure time, or use the environment variables `FPGA_PART`, `FPGA_OUT_DIR`,
+and `VIVADO` when calling the script directly:
+
+```bash
+./scripts/build_fpga.sh
+```
+
+The checkpoint and reports are written to `build/fpga/`. Board-specific pin
+locations are intentionally left out of `constraints.xdc`.
+
+The token-bucket rate-limiter registers (`0x28` `RATE_CTRL`, `0x2C`
+`RATE_LIMIT`, `0x30` `RATE_BURST`) are specified in
+`hardware/fpga/rate_limiter_spec.md` but are **not implemented** in RTL yet.
+The limiter resets disabled, so current behaviour is unchanged.
+
 ## Project status
 
 V0 is complete. V1 now includes VLAN-aware parsing and a simulated control
