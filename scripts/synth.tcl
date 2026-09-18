@@ -36,6 +36,16 @@ if {$FPGA_PART eq "" || $FPGA_TOP eq "" || $FPGA_OUT_DIR eq ""} {
     error "synth.tcl: -part, -top and -out must be non-empty"
 }
 
+set fpga_sources [list \
+    "${project_root}/hardware/ethernet_echo.sv" \
+    "${project_root}/hardware/fpga/sentinel_top.sv" \
+    "${project_root}/hardware/fpga/constraints.xdc"]
+foreach src $fpga_sources {
+    if {![file exists $src]} {
+        error "synth.tcl: missing input file: $src"
+    }
+}
+
 file mkdir $FPGA_OUT_DIR
 puts "Sentinel synthesis: top=$FPGA_TOP part=$FPGA_PART out=$FPGA_OUT_DIR"
 
