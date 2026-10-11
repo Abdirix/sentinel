@@ -5,6 +5,9 @@
 ## 100 MHz clock -> 10.000 ns period, 50% duty cycle.
 create_clock -name clk -period 10.000 [get_ports clk]
 
+## Budget 100 ps for board-level jitter and clock skew in setup/hold checks.
+set_clock_uncertainty 0.100 [get_clocks clk]
+
 ## Inputs are sampled on the rising edge of clk.
 set_input_delay -clock clk 1.000 [get_ports { \
     rst \

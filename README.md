@@ -100,7 +100,15 @@ and `VIVADO` when calling the script directly:
 ./scripts/build_fpga.sh
 ```
 
-The checkpoint and reports are written to `build/fpga/`. Board-specific pin
+Vivado can also be invoked directly, bypassing CMake and the shell wrapper:
+
+```bash
+vivado -mode batch -source scripts/synth.tcl \
+  -tclargs -part xc7a100tcsg324-1 -top sentinel_top -out build/fpga
+```
+
+Run `./scripts/build_fpga.sh --help` to list the environment variables accepted
+by the wrapper. The checkpoint and reports are written to `build/fpga/`. Board-specific pin
 locations are intentionally left out of `constraints.xdc`.
 
 The token-bucket rate-limiter registers (`0x28` `RATE_CTRL`, `0x2C`
