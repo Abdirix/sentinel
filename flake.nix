@@ -68,6 +68,8 @@
           verilator
           iproute2
           util-linux
+          # Vivado is intentionally absent: synthesis uses the host's
+          # xilinx-fhs command (see README "FPGA synthesis").
         ];
 
         shellHook = ''

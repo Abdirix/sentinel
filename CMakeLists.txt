@@ -72,3 +72,25 @@ if(BUILD_TESTING)
                 ${SENTINEL_RTL})
     add_test(NAME sentinel-rtl COMMAND ${RTL_TEST_BINARY})
 endif()
+
+# V3 FPGA synthesis packaging. Explicit target only: it is not part of ALL,
+# so the default simulation/test build is unchanged.
+set(FPGA_PART "xc7a100tcsg324-1" CACHE STRING "Xilinx part used by fpga-synth")
+set(FPGA_SYNTH_DIR ${CMAKE_CURRENT_BINARY_DIR}/fpga)
+find_program(VIVADO_EXECUTABLE vivado)
+if(VIVADO_EXECUTABLE)
+    add_custom_target(fpga-synth
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${FPGA_SYNTH_DIR}
+        COMMAND ${VIVADO_EXECUTABLE} -mode batch -notrace
+                -source ${CMAKE_CURRENT_SOURCE_DIR}/scripts/synth.tcl
+                -tclargs -part ${FPGA_PART} -top sentinel_top -out ${FPGA_SYNTH_DIR}
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        COMMENT "Synthesizing sentinel_top with Vivado"
+        VERBATIM)
+else()
+    add_custom_target(fpga-synth
+        COMMAND ${CMAKE_COMMAND} -E echo
+                "Vivado not found; fpga-synth requires Vivado (see README)."
+        COMMAND ${CMAKE_COMMAND} -E false
+        VERBATIM)
+endif()
