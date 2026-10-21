@@ -22,7 +22,7 @@ module sentinel_top #(
     // Synchronous control bus; ethernet_echo owns the register file.
     input  logic        cfg_valid,
     input  logic        cfg_write,
-    input  logic [4:0]  cfg_addr,
+    input  logic [5:0]  cfg_addr,
     input  logic [31:0] cfg_wdata,
     output logic        cfg_ready,
     output logic        cfg_rvalid,
