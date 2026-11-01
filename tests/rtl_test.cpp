@@ -65,6 +65,12 @@ public:
         return received_;
     }
 
+    void advance_cycles(std::size_t cycles) {
+        for (std::size_t cycle = 0; cycle < cycles; ++cycle) {
+            tick(false);
+        }
+    }
+
     [[nodiscard]] bool input_ready() {
         dut_.clk = 0;
         dut_.eval();
@@ -457,6 +463,149 @@ void expect_rule_reprogramming() {
             "dropped counter did not track reprogrammed entries");
 }
 
+void expect_rate_echo(Simulation& simulation,
+                      const std::vector<std::uint8_t>& frame) {
+    simulation.send(frame);
+    const auto response = simulation.drain(frame.size() * 3 + 32);
+    require(simulation.output_complete(),
+            "rate-checked frame did not assert TLAST");
+    require(response == sentinel::expected_reply(frame),
+            "rate-checked frame was not echoed exactly");
+    require(simulation.input_ready(),
+            "input did not recover after a rate-checked frame");
+}
+
+void expect_rate_drop(Simulation& simulation,
+                      const std::vector<std::uint8_t>& frame) {
+    simulation.send(frame);
+    const auto response = simulation.drain(128);
+    require(response.empty(), "rate-limited frame produced output");
+    require(simulation.input_ready(),
+            "input did not recover after a rate-limited drop");
+}
+
+void expect_rate_reset_defaults() {
+    Simulation simulation;
+    require(simulation.read_register(sentinel::kRateControlRegister) == 0,
+            "RATE_CTRL did not reset with limiting disabled");
+    require(simulation.read_register(sentinel::kRateLimitRegister)
+                 == sentinel::kDefaultRateLimit,
+            "RATE_LIMIT did not reset to the configured default");
+    require(simulation.read_register(sentinel::kRateBurstRegister)
+                 == sentinel::kDefaultRateBurst,
+            "RATE_BURST did not reset to the configured default");
+
+    // A disabled limiter must not change the V0 accept path.
+    expect_rate_echo(simulation, sentinel::make_test_frame(60));
+    require(simulation.read_register(0x0c) == 1,
+            "disabled limiter changed the accepted counter");
+    require(simulation.read_register(0x10) == 0,
+            "disabled limiter incremented the dropped counter");
+}
+
+void expect_rate_burst_then_drop() {
+    Simulation simulation;
+    simulation.write_register(sentinel::kRateLimitRegister, 3);
+    simulation.write_register(sentinel::kRateBurstRegister, 3);
+    simulation.write_register(sentinel::kRateControlRegister,
+                              sentinel::kRateEnable);
+    simulation.advance_cycles(sentinel::kRateRefillCycles);
+
+    for (std::size_t index = 0; index < 3; ++index) {
+        expect_rate_echo(simulation, sentinel::make_test_frame(60 + index));
+    }
+    expect_rate_drop(simulation, sentinel::make_test_frame(60));
+
+    require(simulation.read_register(0x0c) == 3,
+            "burst did not accept exactly the accumulated tokens");
+    require(simulation.read_register(0x10) == 1,
+            "empty bucket did not increment the dropped counter");
+}
+
+void expect_rate_refill() {
+    Simulation simulation;
+    simulation.write_register(sentinel::kRateLimitRegister, 1);
+    simulation.write_register(sentinel::kRateBurstRegister, 2);
+    simulation.write_register(sentinel::kRateControlRegister,
+                              sentinel::kRateEnable);
+
+    simulation.advance_cycles(sentinel::kRateRefillCycles);
+    expect_rate_echo(simulation, sentinel::make_test_frame(64));
+    expect_rate_drop(simulation, sentinel::make_test_frame(64));
+    simulation.advance_cycles(sentinel::kRateRefillCycles);
+    expect_rate_echo(simulation, sentinel::make_test_frame(64));
+
+    require(simulation.read_register(0x0c) == 2,
+            "refilled token did not permit the next frame");
+    require(simulation.read_register(0x10) == 1,
+            "refill test counted an unexpected drop");
+}
+
+void expect_rate_reprogramming() {
+    Simulation simulation;
+    simulation.write_register(sentinel::kRateLimitRegister, 2);
+    simulation.write_register(sentinel::kRateBurstRegister, 2);
+    require(simulation.read_register(sentinel::kRateLimitRegister) == 2,
+            "RATE_LIMIT did not return the programmed value");
+    require(simulation.read_register(sentinel::kRateBurstRegister) == 2,
+            "RATE_BURST did not return the programmed value");
+    simulation.write_register(sentinel::kRateControlRegister,
+                              sentinel::kRateEnable);
+    simulation.advance_cycles(sentinel::kRateRefillCycles);
+    expect_rate_echo(simulation, sentinel::make_test_frame(60));
+    expect_rate_echo(simulation, sentinel::make_test_frame(60));
+    expect_rate_drop(simulation, sentinel::make_test_frame(60));
+
+    // A zero limit adds nothing, and a smaller burst caps the bucket.
+    simulation.write_register(sentinel::kRateLimitRegister, 0);
+    simulation.write_register(sentinel::kRateBurstRegister, 1);
+    require(simulation.read_register(sentinel::kRateLimitRegister) == 0,
+            "reprogrammed RATE_LIMIT was not retained");
+    require(simulation.read_register(sentinel::kRateBurstRegister) == 1,
+            "reprogrammed RATE_BURST was not retained");
+    simulation.advance_cycles(sentinel::kRateRefillCycles);
+    expect_rate_drop(simulation, sentinel::make_test_frame(60));
+
+    simulation.write_register(sentinel::kRateLimitRegister, 1);
+    simulation.advance_cycles(sentinel::kRateRefillCycles);
+    expect_rate_echo(simulation, sentinel::make_test_frame(60));
+    expect_rate_drop(simulation, sentinel::make_test_frame(60));
+
+    // Clearing the enable bit restores unlimited V0 behaviour.
+    simulation.write_register(sentinel::kRateControlRegister, 0);
+    require(simulation.read_register(sentinel::kRateControlRegister) == 0,
+            "RATE_CTRL did not retain the cleared enable bit");
+    expect_rate_echo(simulation, sentinel::make_test_frame(60));
+
+    require(simulation.read_register(0x0c) == 4,
+            "reprogramming test counted the wrong number of accepted frames");
+    require(simulation.read_register(0x10) == 3,
+            "reprogramming test counted the wrong number of dropped frames");
+}
+
+void expect_filter_precedes_rate() {
+    Simulation simulation;
+    simulation.write_register(sentinel::kFilterControlRegister,
+                              sentinel::kFilterEnable);
+    simulation.write_register(sentinel::kRateLimitRegister, 1);
+    simulation.write_register(sentinel::kRateBurstRegister, 1);
+    simulation.write_register(sentinel::kRateControlRegister,
+                              sentinel::kRateEnable);
+    simulation.advance_cycles(sentinel::kRateRefillCycles);
+
+    // A frame rejected by the V2 filter must not spend a token.
+    expect_rate_drop(simulation, sentinel::make_test_frame(64));
+    simulation.write_register(sentinel::kFilterControlRegister,
+                              sentinel::kFilterEnable | sentinel::kDefaultPermit);
+    expect_rate_echo(simulation, sentinel::make_test_frame(64));
+    expect_rate_drop(simulation, sentinel::make_test_frame(64));
+
+    require(simulation.read_register(0x0c) == 1,
+            "filter/rate ordering changed the accepted counter");
+    require(simulation.read_register(0x10) == 2,
+            "filter/rate ordering changed the dropped counter");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -482,6 +631,11 @@ int main(int argc, char** argv) {
         expect_disabled_filter();
         expect_multiple_entries();
         expect_rule_reprogramming();
+        expect_rate_reset_defaults();
+        expect_rate_burst_then_drop();
+        expect_rate_refill();
+        expect_rate_reprogramming();
+        expect_filter_precedes_rate();
         std::cout << "[PASS] Sentinel RTL Ethernet echo tests\n";
         return 0;
     } catch (const std::exception& error) {
