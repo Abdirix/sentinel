@@ -9,7 +9,7 @@
       pkgs = import nixpkgs { inherit system; };
       sentinel = pkgs.stdenv.mkDerivation {
         pname = "sentinel";
-        version = "0.1.0";
+        version = "0.3.0";
         src = pkgs.lib.fileset.toSource {
           root = ./.;
           fileset = pkgs.lib.fileset.unions [
