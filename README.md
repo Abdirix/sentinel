@@ -1,40 +1,25 @@
 # Sentinel
 
-Sentinel is a programmable FPGA Ethernet packet processor developed with
-C++, SystemVerilog, and Verilator. The V0 MVP uses handwritten RTL to implement
-a complete simulated Layer 2 datapath: it accepts an Ethernet frame over an
-8-bit AXI4-Stream interface, validates it, swaps its source and destination MAC
-addresses, and returns the payload unchanged. HLS exploration remains future
-work rather than a claim of the current implementation.
+Sentinel is an FPGA Ethernet packet processor. The goal is to grow a small,
+verified Layer 2 datapath into a programmable network pipeline for parsing,
+match-action rules, filtering, and rate limiting.
 
-## MVP behavior
+V0 proves the full software-to-RTL path in simulation:
 
-- Accepts untagged Ethernet frames from 60 through 1514 bytes.
-- Accepts the experimental EtherType `0x88B5` only.
-- Buffers one frame at a time and applies backpressure while transmitting.
-- Swaps the six-byte source and destination MAC addresses.
-- Preserves the EtherType, payload, and padding.
-- Drops runt, oversized, and unsupported frames without emitting partial data.
-- Holds output data stable while the downstream AXI4-Stream endpoint stalls.
-
-The automated RTL suite covers the minimum and maximum legal lengths, invalid
-EtherTypes, runt frames, oversized frames, payload preservation, and output
-backpressure.
-
-## Architecture
-
-```mermaid
-flowchart LR
-    H[C++ host] <-->|AF_PACKET| T[Linux TAP]
-    T <-->|raw Ethernet frames| S[Verilator harness]
-    S <-->|8-bit AXI4-Stream| F[Sentinel RTL]
-    F --> V[validate frame]
-    V --> M[swap MAC addresses]
-    M --> S
+```text
+C++ host <-> Linux TAP <-> Verilator <-> 8-bit AXI4-Stream RTL
 ```
 
-The TAP harness is simulation infrastructure and is not part of the
-synthesized datapath.
+## What the MVP does
+
+- Accepts 60-1514 byte Ethernet frames with EtherType `0x88B5`
+- Swaps source and destination MAC addresses
+- Preserves the payload and padding
+- Drops runt, oversized, and unsupported frames
+- Handles AXI4-Stream backpressure without changing stalled output
+
+The V0 datapath is handwritten SystemVerilog. HLS and physical FPGA deployment
+are later milestones, not features of this release.
 
 ## Build and test
 
@@ -45,45 +30,22 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-Run the rootless end-to-end TAP demonstration on a Linux host that enables
-unprivileged user/network namespaces and exposes `/dev/net/tun`:
+The tests cover valid minimum/maximum frames, malformed frames, MAC swapping,
+payload preservation, `TLAST`, recovery after drops, and backpressure.
+
+## End-to-end demo
+
+On Linux with `/dev/net/tun` and unprivileged user/network namespaces enabled:
 
 ```bash
 ./scripts/run_tap_demo.sh
 ```
 
-Expected host output:
+The demo sends `Hello` through AF_PACKET, the TAP bridge, and the Verilated RTL,
+then verifies the returned frame. It runs in an isolated namespace and does not
+create a persistent interface or change the host firewall.
 
-```text
-[TX] Sending 60-byte Ethernet frame on sentinel0
-[RX] Echo response received
-[RX] Payload: Hello
-[PASS] Ethernet echo verified
-```
+## Project status
 
-The demo creates an isolated user and network namespace. It does not create a
-persistent TAP device, change the host firewall, or require a passwordless
-`sudo` rule.
-
-## Repository layout
-
-```text
-hardware/       Synthesizable AXI4-Stream Ethernet datapath
-include/        Shared Ethernet frame helpers
-simulation/     Verilator-to-TAP bridge
-software/       AF_PACKET host application
-tests/          Cycle-accurate RTL tests
-scripts/        Build and rootless demonstration helpers
-```
-
-## Roadmap
-
-- **V0:** simulated Ethernet communication and MAC swap (implemented)
-- **V1:** Ethernet, IPv4, TCP, and UDP parsing
-- **V2:** programmable match-action engine
-- **V3:** software control plane
-- **V4:** firewall, flow tracking, and rate limiting
-- **V5:** pipeline optimization and HLS/RTL comparison
-- **V6:** physical FPGA deployment
-
-The experimental EtherType is intended only for an isolated virtual network.
+The simulation MVP is complete. Next steps are protocol parsing, a programmable
+match-action stage, a software control plane, and finally FPGA synthesis.
