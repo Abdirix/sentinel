@@ -1,0 +1,183 @@
+#include "Vethernet_echo.h"
+#include "sentinel/frame.hpp"
+#include "verilated.h"
+
+#include <cstdint>
+#include <exception>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+class Simulation {
+public:
+    Simulation() { reset(); }
+
+    void reset() {
+        received_.clear();
+        saw_last_ = false;
+        stalled_ = false;
+        dut_.s_axis_tvalid = 0;
+        dut_.s_axis_tdata = 0;
+        dut_.s_axis_tlast = 0;
+        dut_.m_axis_tready = 0;
+        dut_.rst_n = 0;
+        tick(false);
+        tick(false);
+        dut_.rst_n = 1;
+        tick(false);
+    }
+
+    void send(const std::vector<std::uint8_t>& frame) {
+        for (std::size_t index = 0; index < frame.size(); ++index) {
+            dut_.s_axis_tvalid = 1;
+            dut_.s_axis_tdata = frame[index];
+            dut_.s_axis_tlast = (index + 1 == frame.size());
+
+            bool accepted = false;
+            while (!accepted) {
+                dut_.clk = 0;
+                dut_.eval();
+                accepted = dut_.s_axis_tready;
+                tick(true);
+            }
+        }
+        dut_.s_axis_tvalid = 0;
+        dut_.s_axis_tlast = 0;
+    }
+
+    std::vector<std::uint8_t> drain(std::size_t maximum_cycles,
+                                    bool exercise_backpressure = false) {
+        for (std::size_t cycle = 0; cycle < maximum_cycles && !saw_last_;
+             ++cycle) {
+            const bool ready = !exercise_backpressure || (cycle % 5 != 1);
+            tick(ready);
+        }
+        return received_;
+    }
+
+    [[nodiscard]] bool input_ready() {
+        dut_.clk = 0;
+        dut_.eval();
+        return dut_.s_axis_tready;
+    }
+
+    [[nodiscard]] bool output_complete() const { return saw_last_; }
+
+private:
+    void tick(bool output_ready) {
+        dut_.m_axis_tready = output_ready;
+        dut_.clk = 0;
+        dut_.eval();
+
+        if (stalled_) {
+            require(dut_.m_axis_tvalid, "TVALID changed during a stall");
+            require(dut_.m_axis_tdata == stalled_data_,
+                    "TDATA changed during a stall");
+            require(dut_.m_axis_tlast == stalled_last_,
+                    "TLAST changed during a stall");
+        }
+
+        const bool transfer = dut_.m_axis_tvalid && dut_.m_axis_tready;
+        const auto transferred_data =
+            static_cast<std::uint8_t>(dut_.m_axis_tdata);
+        const bool transferred_last = dut_.m_axis_tlast;
+
+        stalled_ = dut_.m_axis_tvalid && !dut_.m_axis_tready;
+        stalled_data_ = static_cast<std::uint8_t>(dut_.m_axis_tdata);
+        stalled_last_ = dut_.m_axis_tlast;
+
+        dut_.clk = 1;
+        dut_.eval();
+        ++time_;
+
+        if (transfer) {
+            received_.push_back(transferred_data);
+            saw_last_ = transferred_last;
+        }
+    }
+
+    static void require(bool condition, const std::string& message) {
+        if (!condition) {
+            throw std::runtime_error(message);
+        }
+    }
+
+    Vethernet_echo dut_;
+    std::uint64_t time_{0};
+    std::vector<std::uint8_t> received_;
+    bool saw_last_{false};
+    bool stalled_{false};
+    std::uint8_t stalled_data_{0};
+    bool stalled_last_{false};
+};
+
+void require(bool condition, const std::string& message) {
+    if (!condition) {
+        throw std::runtime_error(message);
+    }
+}
+
+void expect_echo(std::size_t length, bool exercise_backpressure) {
+    Simulation simulation;
+    const auto request = sentinel::make_test_frame(length);
+    simulation.send(request);
+    require(!simulation.input_ready(),
+            "input did not apply backpressure while a frame was pending");
+    const auto response = simulation.drain(length * 3 + 32,
+                                            exercise_backpressure);
+    require(simulation.output_complete(), "valid frame did not assert TLAST");
+    require(response == sentinel::expected_reply(request),
+            "valid frame was not echoed exactly");
+    require(simulation.input_ready(),
+            "input did not become ready after transmitting a frame");
+}
+
+void expect_drop(const std::vector<std::uint8_t>& request) {
+    Simulation simulation;
+    simulation.send(request);
+    const auto response = simulation.drain(128);
+    require(response.empty(), "invalid frame produced output");
+    require(simulation.input_ready(),
+            "input did not recover after dropping an invalid frame");
+}
+
+void expect_recovery_after_drop() {
+    Simulation simulation;
+    simulation.send(sentinel::make_test_frame(60, 0x0800));
+    require(simulation.drain(16).empty(),
+            "invalid frame produced output before recovery test");
+
+    const auto request = sentinel::make_test_frame(96);
+    simulation.send(request);
+    const auto response = simulation.drain(320, true);
+    require(simulation.output_complete(),
+            "valid frame after a drop did not assert TLAST");
+    require(response == sentinel::expected_reply(request),
+            "datapath did not recover after dropping an invalid frame");
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+    try {
+        expect_echo(sentinel::kMinimumFrameSize, true);
+        expect_echo(128, false);
+        expect_echo(sentinel::kMaximumFrameSize, true);
+        expect_drop(sentinel::make_test_frame(13));
+        expect_drop(sentinel::make_test_frame(14));
+        expect_drop(sentinel::make_test_frame(59));
+        expect_drop(sentinel::make_test_frame(60, 0x0800));
+        expect_drop(sentinel::make_test_frame(1515));
+        expect_drop(sentinel::make_test_frame(1600));
+        expect_recovery_after_drop();
+        std::cout << "[PASS] Sentinel RTL Ethernet echo tests\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "[FAIL] " << error.what() << '\n';
+        return 1;
+    }
+}
