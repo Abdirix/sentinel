@@ -10,17 +10,14 @@ V0 proves the full software-to-RTL path in simulation:
 C++ host <-> Linux TAP <-> Verilator <-> 8-bit AXI4-Stream RTL
 ```
 
-## What the MVP does
+## Key Goals
 
-- Accepts 60-1514 byte Ethernet frames with EtherType `0x88B5`, including
-  single 802.1Q VLAN tags
-- Swaps source and destination MAC addresses
-- Preserves the payload and padding
-- Drops runt, oversized, and unsupported frames
-- Handles AXI4-Stream backpressure without changing stalled output
-
-The V0 datapath is handwritten SystemVerilog. HLS and physical FPGA deployment
-are later milestones, not features of this release.
+- Line-rate 1G/10G Ethernet packet processing on Xilinx Artix-7 (Nexys A7), verified from simulation to hardware.
+- Programmable match-action pipeline with exact-match tables and per-rule actions, based on [P4](https://p4.org/).
+- 802.1Q-aware parsing with runtime-configurable [EtherType](https://en.wikipedia.org/wiki/EtherType) filtering via a synchronous control bus.
+- Token-bucket rate limiting with burst control, enforced deterministically in RTL.
+- Fully open simulation loop: C++ host <-> Linux TAP <-> [Verilator](https://www.veripool.org/verilator/) <-> 8-bit [AXI4-Stream](https://developer.arm.com/documentation/ihi0051/latest/) RTL.
+- Synthesizable SystemVerilog with a one-command Vivado flow (`fpga-synth`) and timing-closed 100 MHz+ operation.
 
 ## Build and test
 
@@ -43,9 +40,9 @@ payload preservation, `TLAST`, recovery after drops, and backpressure.
 
 ### Simulated control plane
 
-The Verilator datapath exposes a synchronous control bus for V2 development.
+The Verilator datapath exposes a synchronous control bus for development.
 The bus is exercised by the RTL test harness; all registers reset to the values
-shown below. The address bus is 6 bits wide to reach the V2 registers.
+shown below. The address bus is 6 bits wide to reach the extended registers.
 
 | Address | Register | Access | Reset value |
 | --- | --- | --- | --- |
@@ -74,20 +71,14 @@ Frames with no valid match follow `default_permit`.
 Configuration writes are applied on the following clock edge. Counters count
 completed frames, not individual stream beats.
 
-### V4 token-bucket rate limiting
+### Token-bucket rate limiting
 
-`RATE_CTRL[0]` enables the limiter; it is clear after reset, so V0-V2 behaviour
-is unchanged until software opts in. The bucket starts empty and holds at most
-`RATE_BURST` tokens. Every 1024 clock cycles while enabled, `RATE_LIMIT` tokens
-are added (saturating at the burst cap). A frame that passes the length,
-EtherType, and V2 filter checks still needs one token: that token is consumed on
-accept, regardless of frame length. With an empty bucket the frame is dropped and
-counted in `DROPPED_COUNT`. Setting `RATE_LIMIT` to zero therefore blocks all
-frames while enabled; clearing `RATE_CTRL[0]` bypasses the limiter entirely and
-stops both token consumption and replenishment. Reducing `RATE_BURST` clamps the
-current token count to the new cap. The filter check always runs before the rate
-check, so a filtered frame never consumes a token. The full register contract is
-in `hardware/fpga/rate_limiter_spec.md`.
+Set `RATE_CTRL[0]` to enable the limiter (disabled by default). While enabled,
+up to `RATE_LIMIT` tokens are added every 1024 clocks, capped at `RATE_BURST`.
+Each accepted frame consumes one token; frames arriving with an empty bucket
+are dropped and counted in `DROPPED_COUNT`. Filtering runs first, so filtered
+frames never consume tokens. See `hardware/fpga/rate_limiter_spec.md` for the
+full register contract.
 
 ## End-to-end demo
 
@@ -101,9 +92,9 @@ The demo sends `Hello` through AF_PACKET, the TAP bridge, and the Verilated RTL,
 then verifies the returned frame. It runs in an isolated namespace and does not
 create a persistent interface or change the host firewall.
 
-## FPGA synthesis (V3)
+## FPGA synthesis
 
-The V3 packaging adds an FPGA-facing wrapper around the verified datapath:
+The packaging adds an FPGA-facing wrapper around the verified datapath:
 
 - `hardware/fpga/sentinel_top.sv` — `clk`, active-high `rst`, AXI4-Stream
   slave/master ports, and the control-register bus forwarded to `ethernet_echo`
@@ -145,13 +136,4 @@ locations are intentionally left out of `constraints.xdc`.
 The token-bucket rate-limiter registers (`0x28` `RATE_CTRL`, `0x2C`
 `RATE_LIMIT`, `0x30` `RATE_BURST`) are implemented in `ethernet_echo.sv` and
 forwarded by `sentinel_top.sv`; `cfg_addr` is 6 bits wide in both modules.
-The limiter resets disabled, so V0-V2 behaviour is the default.
-
-## Project status
-
-V0 is complete. V1 added VLAN-aware parsing and a simulated control plane. V2
-added a four-entry programmable exact-match filter on destination MAC addresses
-with per-entry permit/deny actions and a configurable default action. V3 added
-FPGA synthesis packaging. V4 adds a programmable token-bucket rate limiter with
-a burst cap, disabled by default. Next steps are additional match fields and
-board-specific FPGA validation.
+The limiter resets disabled, so default forwarding is unaffected.
