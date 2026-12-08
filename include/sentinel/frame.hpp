@@ -30,6 +30,15 @@ inline constexpr std::uint32_t kRulePermit = 1U << 1U;
 inline constexpr std::uint32_t kFilterEnable = 1U << 0U;
 inline constexpr std::uint32_t kDefaultPermit = 1U << 1U;
 
+// V4 control-plane registers and token-bucket defaults.
+inline constexpr std::uint8_t kRateControlRegister = 0x28;
+inline constexpr std::uint8_t kRateLimitRegister = 0x2C;
+inline constexpr std::uint8_t kRateBurstRegister = 0x30;
+inline constexpr std::uint32_t kRateEnable = 1U << 0U;
+inline constexpr std::uint32_t kRateRefillCycles = 1024;
+inline constexpr std::uint32_t kDefaultRateLimit = 16;
+inline constexpr std::uint32_t kDefaultRateBurst = 64;
+
 constexpr std::uint32_t mac_high_word(
     const std::array<std::uint8_t, 6>& mac) {
     return (static_cast<std::uint32_t>(mac[0]) << 24U)
