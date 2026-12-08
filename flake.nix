@@ -28,6 +28,7 @@
           cmake
           ninja
           verilator
+          python3
         ];
 
         cmakeFlags = [ "-DCMAKE_BUILD_TYPE=Release" ];
